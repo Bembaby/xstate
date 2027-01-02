@@ -357,7 +357,15 @@ export function contextCopyEdits(fn: Node): Replacement[] {
   if (!Node.isArrowFunction(fn) && !Node.isFunctionExpression(fn)) return [];
   // A function that calls itself may read the copied keys from the result.
   const self = Node.isFunctionExpression(fn) && fn.getNameNode();
-  if (self && self.findReferencesAsNodes().length) return [];
+  if (
+    self &&
+    fn
+      .getBody()
+      .getDescendantsOfKind(SyntaxKind.Identifier)
+      .some((id) => id.getSymbol() === self.getSymbol())
+  ) {
+    return [];
+  }
   const name = fn.getParameters()[0]?.getNameNode();
   let isContext: (node: Node) => boolean;
   if (Node.isIdentifier(name)) {
