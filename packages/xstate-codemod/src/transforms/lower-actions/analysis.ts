@@ -367,6 +367,7 @@ export function contextCopyEdits(fn: Node): Replacement[] {
     return [];
   }
 
+  const body = fn.getBody();
   const edits: Replacement[] = [];
   const partial = (type: Node) =>
     edits.push({ node: type, text: `Partial<${type.getText()}>` });
@@ -378,10 +379,7 @@ export function contextCopyEdits(fn: Node): Replacement[] {
       visit(value.getWhenFalse());
     } else if (isContext(value)) {
       // An arrow function body that starts with `{` is a block.
-      edits.push({
-        node: value,
-        text: value.getParent() === fn ? '({})' : '{}'
-      });
+      edits.push({ node: value, text: unwrap(body) === value ? '({})' : '{}' });
     } else if (Node.isObjectLiteralExpression(value)) {
       // Only leading copies: a later one can restore a key set before it.
       for (const property of value.getProperties()) {
@@ -391,12 +389,20 @@ export function contextCopyEdits(fn: Node): Replacement[] {
         )
           break;
         const text = property.getSourceFile().getFullText();
-        const end = property.getEnd();
-        const separator = /^\s*,[^\S\r\n]*(?:\r?\n\s*)?/.exec(text.slice(end));
+        const skip = (from: number, space: RegExp) =>
+          from + space.exec(text.slice(from))![0].length;
+        const end = skip(property.getEnd(), /^[^\S\r\n]*/);
+        edits.push({ node: property, text: '', end });
+        const comma = property.getNextSiblingIfKind(SyntaxKind.CommaToken);
+        if (!comma) break;
+        // A comment before the comma stays, with the space after the comma.
+        const hasComment = text.slice(end, comma.getStart()).trim() !== '';
         edits.push({
-          node: property,
+          node: comma,
           text: '',
-          end: end + (separator?.[0].length ?? 0)
+          end: hasComment
+            ? comma.getEnd()
+            : skip(comma.getEnd(), /^[^\S\r\n]*(?:\r?\n\s*)?/)
         });
       }
     }
@@ -406,7 +412,6 @@ export function contextCopyEdits(fn: Node): Replacement[] {
       node = (node as ParenthesizedExpression).getExpression();
     }
   };
-  const body = fn.getBody();
   if (Node.isBlock(body)) {
     for (const statement of body.getDescendantsOfKind(
       SyntaxKind.ReturnStatement

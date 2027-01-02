@@ -13,3 +13,5 @@ assign(({ context }) => ({ ...context, count: context.count + 1 }));
   return { context: { count: args.context.count + 1 } };
 };
 ```
+
+Strings and comments in migrated actions are also left as they are. Before, a string like `'event.type'` could become `'args.event.type'`.

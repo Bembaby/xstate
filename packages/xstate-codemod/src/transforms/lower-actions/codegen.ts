@@ -79,6 +79,55 @@ function spliceText(node: Node, replacements: Replacement[]): string {
   return text;
 }
 
+/**
+ * `lines` with their comments blanked and the words in their strings replaced,
+ * so a name found at some position is a reference to it.
+ */
+function maskLiterals(lines: string[], scriptKind: ts.ScriptKind): string[] {
+  let text = lines.join('\n');
+  const file = ts.createSourceFile(
+    '',
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    scriptKind
+  );
+  const mask = (start: number, end: number, chars: RegExp, by: string) => {
+    text =
+      text.slice(0, start) +
+      text.slice(start, end).replace(chars, by) +
+      text.slice(end);
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isJSDoc(node)) return;
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddleOrTemplateTail(node) ||
+      ts.isRegularExpressionLiteral(node) ||
+      ts.isJsxText(node)
+    ) {
+      mask(node.getStart(file), node.end, /\w/g, '_');
+    }
+    const children = node.getChildren(file);
+    children.forEach(visit);
+    if (children.length || ts.isJsxText(node)) return;
+    for (const comment of [
+      ...(ts.getLeadingCommentRanges(file.text, node.pos) ?? []),
+      ...(ts.getTrailingCommentRanges(file.text, node.pos) ?? [])
+    ]) {
+      mask(comment.pos, comment.end, /./g, ' ');
+    }
+  };
+  visit(file);
+  let start = 0;
+  return lines.map((line) => {
+    const masked = text.slice(start, start + line.length);
+    start += line.length + 1;
+    return masked;
+  });
+}
+
 /** Names v5 passed to actions and guards that the v6 `args` object also has. */
 const HOISTABLE = new Set(['context', 'event', 'self', 'system']);
 const RESERVED = new Set(['args', 'enq', 'context', 'patch']);
@@ -271,9 +320,11 @@ class FunctionBuilder {
   /** `params` of the named action being inlined, passed to its dynamic values. */
   private paramsText: string | undefined;
   private ctx: FileContext;
+  private scriptKind: ts.ScriptKind;
 
   constructor(ctx: FileContext, node: Node) {
     this.ctx = ctx;
+    this.scriptKind = node.getSourceFile().getScriptKind();
     const reserved = outerReferences(node, RESERVED);
     if (reserved.size) {
       skip(
@@ -1060,7 +1111,8 @@ class FunctionBuilder {
   assemble(body: string[], dropContext: boolean, guard?: string): string[] {
     const all = guard ? [guard, ...body] : body;
     const names: string[] = [];
-    let lines = all;
+    const lines = [...all];
+    const masked = maskLiterals(lines, this.scriptKind);
     for (const name of [...this.hoist].sort()) {
       if (dropContext && name === 'context') continue;
       // Property keys such as the returned `context:` are not references.
@@ -1068,11 +1120,15 @@ class FunctionBuilder {
         `(?<![\\w$])(?<!(?:^|[^.])\\.)(?<![{,]\\s*)${name}(?![\\w$])|(?<![\\w$])(?<!(?:^|[^.])\\.)${name}(?![\\w$])(?!\\s*:)`,
         'g'
       );
-      const count = lines.reduce((n, l) => n + (l.match(re)?.length ?? 0), 0);
+      const count = masked.reduce((n, l) => n + (l.match(re)?.length ?? 0), 0);
       if (count === 0) continue;
       const single = new RegExp(`(?<![\\w$])(?<!(?:^|[^.])\\.)${name}(?=\\.)`);
-      if (count === 1 && lines.some((l) => single.test(l))) {
-        lines = lines.map((l) => l.replace(single, `args.${name}`));
+      const line = masked.findIndex((l) => single.test(l));
+      if (count === 1 && line !== -1) {
+        const at = masked[line].search(single);
+        for (const copy of [lines, masked]) {
+          copy[line] = `${copy[line].slice(0, at)}args.${copy[line].slice(at)}`;
+        }
         continue;
       }
       names.push(name);
@@ -1083,7 +1139,7 @@ class FunctionBuilder {
     if (!guard) return [...header, ...lines];
     const [g, ...rest] = lines;
     const usesHoisted = names.some((n) =>
-      new RegExp(`(?<![\\w$])(?<!(?:^|[^.])\\.)${n}(?![\\w$])`).test(g)
+      new RegExp(`(?<![\\w$])(?<!(?:^|[^.])\\.)${n}(?![\\w$])`).test(masked[0])
     );
     return usesHoisted ? [...header, g, ...rest] : [g, ...header, ...rest];
   }

@@ -99,6 +99,50 @@ describe('lower-actions', () => {
       ).toContain('((x) => ({ a: x.context.a + 1 }))(args)');
     });
 
+    it('keeps comments next to a removed copy', () => {
+      for (const [code, expected] of [
+        [
+          '(x) => { return { ...x.context /* keep */, a: 1 }; }',
+          '{ return { /* keep */ a: 1 }; }'
+        ],
+        [
+          '(x) => { return { ...x.context // keep\n, a: 1 }; }',
+          '{ return { // keep\n a: 1 }; }'
+        ],
+        [
+          '(x) => { return { ...x.context, /* keep */ a: 1 }; }',
+          '{ return { /* keep */ a: 1 }; }'
+        ],
+        [
+          '(x) => { return { ...x.context /* keep */ }; }',
+          '{ return { /* keep */ }; }'
+        ]
+      ]) {
+        expect(normalize(assigner(code))).toContain(normalize(expected));
+      }
+    });
+
+    it('returns an empty object from an arrow function with a typed body', () => {
+      expect(assigner('(x) => x.context satisfies Ctx')).toContain(
+        '((x) => ({}) satisfies Partial<Ctx>)(args)'
+      );
+      expect(assigner('(x) => x.context as Ctx')).toContain(
+        '((x) => ({}) as Ctx)(args)'
+      );
+    });
+
+    it('does not take strings and comments for references', () => {
+      expect(
+        assigner("({ context }) => ({ ...context, a: 'context.a' })")
+      ).toContain("return { context: { a: 'context.a' } };");
+      const output = assigner(
+        "({ event }) => ({ a: `event.a ${event.a /* event.b */}`, b: 'event.c' })"
+      );
+      expect(output).toContain(
+        "{ a: `event.a ${args.event.a /* event.b */}`, b: 'event.c' }"
+      );
+    });
+
     it('keeps copies that matter', () => {
       for (const code of [
         '({ a: 1, ...context })',
