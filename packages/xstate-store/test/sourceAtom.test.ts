@@ -202,35 +202,40 @@ it('does not restart an async getter when a source refreshes without changing wh
   expect(signals.map((signal) => signal.aborted)).toEqual([false]);
 });
 
-it('notifies subscribers of a refreshed source when the getter that read it throws', () => {
-  let value = 1;
-  let isAvailable = false;
-  const source = createSourceAtom({
-    getSnapshot: () => value,
-    subscribe: () => {
-      if (!isAvailable) {
-        throw new Error('unavailable');
+it.each([false, true])(
+  'notifies subscribers when a getter throws and preserves its error (listener throws: %s)',
+  (listenerThrows) => {
+    let value = 1;
+    let isAvailable = false;
+    const source = createSourceAtom({
+      getSnapshot: () => value,
+      subscribe: () => {
+        if (!isAvailable) {
+          throw new Error('unavailable');
+        }
+        return () => {};
       }
-      return () => {};
-    }
-  });
-  const isOpen = createAtom(false);
-  const label = createAtom(() => (isOpen.get() ? source.get() : 0));
-  const log = vi.fn();
-  const subscription = label.subscribe(log);
-  expect(() => isOpen.set(true)).toThrow('unavailable');
+    });
+    const isOpen = createAtom(false);
+    const label = createAtom(() => (isOpen.get() ? source.get() : 0));
+    const log = vi.fn((next: number) => {
+      if (next === 2 && listenerThrows) throw new Error('listener');
+    });
+    const subscription = label.subscribe(log);
+    expect(() => isOpen.set(true)).toThrow('unavailable');
 
-  value = 2;
-  isAvailable = true;
-  const failing = createAtom(() => {
-    source.get();
-    throw new Error('getter');
-  });
-  expect(() => failing.get()).toThrow('getter');
+    value = 2;
+    isAvailable = true;
+    const failing = createAtom(() => {
+      source.get();
+      throw new Error('getter');
+    });
+    expect(() => failing.get()).toThrow('getter');
 
-  expect(log.mock.calls).toEqual([[1], [2]]);
-  subscription.unsubscribe();
-});
+    expect(log.mock.calls).toEqual([[1], [2]]);
+    subscription.unsubscribe();
+  }
+);
 
 it('reads what a listener changed when a source refreshes', () => {
   let value = 1;

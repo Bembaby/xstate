@@ -43,7 +43,9 @@ read does not attach the external listener.
 Creation is lazy. Calling the source atom's `.get()` without a live consumer reads
 `getSnapshot` without calling `subscribe`. Reading an unobserved derived atom also
 does not start external subscriptions. Derived atoms cache their values; an
-unobserved derived read does not poll external sources for changes.
+unobserved derived read does not poll external sources for changes. If a getter
+reads a source directly and through another atom, both reads use the same snapshot.
+The getter can run again if the direct read refreshes a value it already used.
 
 The first direct subscription, or subscription to a derived atom that reads the
 source, starts the listener. Consumers share one listener per source atom instance.

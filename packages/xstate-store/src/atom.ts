@@ -354,9 +354,16 @@ function reconcileComputed(atom: SignalNode, isRecheck?: boolean): void {
   startEvaluation();
   try {
     reconcileComputedInner(atom);
-  } finally {
-    endReconcile(atom, isRecheck);
+  } catch (error) {
+    // A refresh may have queued listeners before the getter failed.
+    try {
+      endReconcile(atom, true);
+    } catch {
+      // Report the getter error first even if a listener also throws.
+    }
+    throw error;
   }
+  endReconcile(atom, isRecheck);
 }
 
 /** Notifies subscribers of sources that refreshed during the evaluation. */
@@ -379,22 +386,25 @@ function endReconcile(atom: SignalNode, isRecheck?: boolean): void {
   }
 }
 
+function checkSubscription(sub: SignalNode): boolean {
+  startEvaluation();
+  try {
+    return isOutdated(sub);
+  } finally {
+    --evaluationDepth;
+    endOperation();
+  }
+}
+
 function notifySubscription(sub: SignalNode): void {
   const flags = sub.flags;
   if (flags === ReactiveFlags.None) {
     return;
   }
-  let outdated = !!(flags & ReactiveFlags.Dirty);
-  if (!outdated && flags & ReactiveFlags.Pending) {
-    startEvaluation();
-    try {
-      outdated = isOutdated(sub);
-    } finally {
-      --evaluationDepth;
-      endOperation();
-    }
-  }
-  if (outdated) {
+  if (
+    flags & ReactiveFlags.Dirty ||
+    (flags & ReactiveFlags.Pending && checkSubscription(sub))
+  ) {
     const atom = sub._value as SignalNode;
     const prevSub = activeSub;
     activeSub = undefined;
@@ -481,11 +491,11 @@ export interface AsyncAtomOptions {
   signal: AbortSignal;
 }
 
-function notifySubscribers(subs: Link, shouldFlush = true): void {
+function notifySubscribers(subs: Link): void {
   ++operationDepth;
   try {
     propagateRoot(subs);
-    if (shouldFlush && queuedEffectsLength > 0) {
+    if (queuedEffectsLength > 0) {
       flush();
     }
   } finally {
@@ -506,7 +516,11 @@ function updateNodeSnapshot<T>(
   node._value = nextValue;
   const subs = node.subs;
   if (subs !== undefined) {
-    notifySubscribers(subs, shouldFlush);
+    if (shouldFlush === false) {
+      propagateRoot(subs);
+    } else {
+      notifySubscribers(subs);
+    }
   }
   return true;
 }
