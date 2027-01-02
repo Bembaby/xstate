@@ -2298,9 +2298,8 @@ export type Observer<T> = {
   complete?: () => void;
   /**
    * Marks an observer that only tracks the actor's lifecycle, such as one
-   * installed by a runtime integration. A passive observer does not count as
-   * an error handler: an unhandled actor error is still reported when every
-   * observer with an `error` callback is passive.
+   * installed by a runtime integration. A passive observer receives errors
+   * without changing whether the actor reports them to the host.
    */
   passive?: boolean;
 };

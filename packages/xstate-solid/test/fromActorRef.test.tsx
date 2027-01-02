@@ -1705,6 +1705,94 @@ it.each([false, true])(
   }
 );
 
+describe('actor errors', () => {
+  const failure = new Error('failed');
+  const failing = createMachine({
+    on: {
+      FAIL: () => {
+        throw failure;
+      }
+    }
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  function observe(actor: ActorRefFrom<typeof failing>) {
+    render(() => {
+      const snapshot = fromActorRef(() => actor);
+      return <div data-testid="status">{snapshot().status}</div>;
+    });
+    flush();
+  }
+
+  it.each(['unobserved', 'before', 'after'])(
+    'reports a root error once (fromActorRef: %s)',
+    (when) => {
+      const actor = createActor(failing).start();
+      if (when === 'before') observe(actor);
+      actor.send({ type: 'FAIL' });
+      if (when === 'after') observe(actor);
+      flush();
+      if (when !== 'unobserved')
+        expect(screen.getByTestId('status').textContent).toBe('error');
+      expect(() => vi.runAllTimers()).toThrow(failure);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
+
+  it('updates useActor without swallowing the root error', () => {
+    let actor!: ActorRefFrom<typeof failing>;
+    render(() => {
+      const [snapshot, , ref] = useActor(failing);
+      actor = ref;
+      return <div data-testid="status">{snapshot.status}</div>;
+    });
+    flush();
+    expect(screen.getByTestId('status').textContent).toBe('active');
+    actor.send({ type: 'FAIL' });
+    flush();
+    expect(screen.getByTestId('status').textContent).toBe('error');
+    expect(() => vi.runAllTimers()).toThrow(failure);
+  });
+
+  describe.each([false, true])('fromActorRef enabled: %s', (observed) => {
+    it('lets the invoking machine recover without a global error', () => {
+      const parent = createActor(
+        createMachine({
+          initial: 'working',
+          states: {
+            working: {
+              invoke: {
+                id: 'child',
+                src: failing,
+                onError: { target: 'recovered' }
+              }
+            },
+            recovered: {}
+          }
+        })
+      ).start();
+      const child = parent.getSnapshot().children.child as ActorRefFrom<
+        typeof failing
+      >;
+      if (observed) observe(child);
+      child.send({ type: 'FAIL' });
+      flush();
+      expect(parent.getSnapshot().value).toBe('recovered');
+      if (observed)
+        expect(screen.getByTestId('status').textContent).toBe('error');
+      vi.runAllTimers();
+      parent.stop();
+    });
+  });
+});
+
 it('replaces array and object context values without changing source data', () => {
   const actor = createActor(
     createMachine({

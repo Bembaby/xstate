@@ -514,19 +514,22 @@ function errorActor(
       reportUnhandledError(error);
     }
   }
-  let reportError = !a._parent && !a.observers?.size;
+  let reportError = false;
+  let hasActiveObserver = false;
   if (a.observers?.size) {
-    let handled = false;
     for (const observer of a.observers) {
       const errorListener = observer.error;
       if (!observer.passive) {
         reportError ||= !errorListener;
-        handled ||= !!errorListener;
+        hasActiveObserver = true;
       }
       safeCall(errorListener, err);
     }
-    reportError ||= !handled;
     a.observers.clear();
+  }
+  // Passive observers leave child errors to the parent, like no observers.
+  if (!hasActiveObserver) {
+    reportError = !a._parent;
   }
   // Both startup and error observation use the original actor through a proxy.
   const actor = a.ref;

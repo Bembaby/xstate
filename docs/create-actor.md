@@ -125,7 +125,7 @@ actor.subscribe({
 });
 ```
 
-XState schedules a host error report if any non-passive subscriber lacks an `error` handler, if all subscribers are passive, or if a root actor has no subscribers. A child actor also sends its error to its parent. XState defers the host report by one macrotask. Adding a non-passive subscriber with an `error` handler before it runs suppresses it. See [error precedence](lifecycle-and-errors.md#error-precedence).
+XState schedules a host error report if any non-passive subscriber lacks an `error` handler or if a root actor has no non-passive subscribers. A child with only passive subscribers sends its error to its parent without scheduling a separate host report. XState defers the host report by one macrotask. Adding a non-passive subscriber with an `error` handler before it runs suppresses it. See [error precedence](lifecycle-and-errors.md#error-precedence).
 
 ## TypeScript
 

@@ -3,7 +3,8 @@ import {
   createActor,
   createAsyncLogic,
   createCallbackLogic,
-  createMachine
+  createMachine,
+  createStepLogic
 } from '../src/index.ts';
 import { reportUnhandledError } from '../src/reportUnhandledError.ts';
 
@@ -331,4 +332,108 @@ describe('error precedence', () => {
 
     expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
   });
+
+  const failing = createMachine({
+    on: {
+      FAIL: () => {
+        throw boom;
+      }
+    }
+  });
+
+  it('reports an unhandled child failure once through its parent with a passive observer', async () => {
+    const parent = createActor(
+      createMachine({ invoke: { id: 'child', src: failing } })
+    ).start();
+    const child = parent.getSnapshot().children.child!;
+    const error = vi.fn();
+    child.subscribe({ passive: true, error });
+    child.send({ type: 'FAIL' });
+    await sleep(10);
+    expect(parent.getSnapshot().status).toBe('error');
+    expect(error).toHaveBeenCalledExactlyOnceWith(boom);
+    expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+  });
+
+  it.each(['root', 'child'])(
+    'keeps active subscriber behavior with a passive observer on a %s',
+    async (kind) => {
+      for (const handles of [true, false]) {
+        const root =
+          kind === 'root'
+            ? createActor(failing).start()
+            : createActor(
+                createMachine({
+                  initial: 'working',
+                  states: {
+                    working: {
+                      invoke: {
+                        id: 'child',
+                        src: failing,
+                        onError: { target: 'recovered' }
+                      }
+                    },
+                    recovered: {}
+                  }
+                })
+              ).start();
+        const actor =
+          kind === 'root' ? root : root.getSnapshot().children.child!;
+        const active = vi.fn();
+        const passive = vi.fn();
+        actor.subscribe(handles ? { error: active } : { next: () => {} });
+        actor.subscribe({ passive: true, error: passive });
+        actor.send({ type: 'FAIL' });
+        await sleep(10);
+        expect(passive).toHaveBeenCalledExactlyOnceWith(boom);
+        if (kind === 'child')
+          expect(root.getSnapshot().value).toBe('recovered');
+        if (handles) {
+          expect(active).toHaveBeenCalledExactlyOnceWith(boom);
+          expect(reported).not.toHaveBeenCalled();
+        } else {
+          expect(reported).toHaveBeenCalledExactlyOnceWith(boom);
+        }
+        root.stop();
+      }
+    }
+  );
+
+  it.each([
+    { observed: false, loggingOnly: false },
+    { observed: true, loggingOnly: false },
+    { observed: false, loggingOnly: true },
+    { observed: true, loggingOnly: true }
+  ])(
+    'delivers the failure to a step parent (logging only: $loggingOnly, passive observer: $observed)',
+    async ({ observed, loggingOnly }) => {
+      const log = vi.fn();
+      const parent = createActor(
+        createStepLogic({
+          context: 0,
+          run: ({ event }) => {
+            if (event.type === 'xstate.error.actor') {
+              log(event);
+              if (!loggingOnly) return { context: 1 };
+            }
+          }
+        })
+      ).start();
+      const child = parent.system.createActorRef(failing, { parent });
+      child.start();
+
+      const error = vi.fn();
+      if (observed) child.subscribe({ passive: true, error });
+      child.send({ type: 'FAIL' });
+      await sleep(10);
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ error: boom })
+      );
+      expect(parent.getSnapshot().status).toBe('active');
+      expect(parent.getSnapshot().context).toBe(loggingOnly ? 0 : 1);
+      if (observed) expect(error).toHaveBeenCalledExactlyOnceWith(boom);
+      expect(reported).not.toHaveBeenCalled();
+      parent.stop();
+    }
+  );
 });
