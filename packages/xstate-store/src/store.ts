@@ -123,7 +123,7 @@ function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
 }
 
-export function assertNoInternalEventTypeCollisions(
+function assertNoInternalEventTypeCollisions(
   existingEventTypes: readonly string[] | undefined,
   internalEventTypes: readonly string[],
   extensionName: string
@@ -167,6 +167,36 @@ export function appendInternalEventTypes(
     ...(existingEventTypes ?? []),
     ...internalEventTypes
   ]);
+}
+
+// Extensions spread logic when composing. Keep private events on the logic
+// without adding them to the eventTypes used to generate trigger and can.
+const privateEventTypes = Symbol.for('xstate-store-private-events');
+type ExtensionLogic = AnyStoreLogic & {
+  [privateEventTypes]?: readonly string[];
+};
+
+export function getKnownEventTypes(logic: ExtensionLogic) {
+  const privateTypes = logic[privateEventTypes];
+  return privateTypes
+    ? [...(logic.eventTypes ?? []), ...privateTypes]
+    : logic.eventTypes;
+}
+
+export function withPrivateEventTypes<T extends ExtensionLogic>(
+  logic: T,
+  types: readonly string[],
+  extensionName: string
+): T {
+  assertNoInternalEventTypeCollisions(logic.eventTypes, types, extensionName);
+  return {
+    ...logic,
+    // Applying the same extension twice can register the same private event.
+    [privateEventTypes]: getDistinctEventTypes([
+      ...(logic[privateEventTypes] ?? []),
+      ...types
+    ])
+  };
 }
 
 function createEventMethods<T>(

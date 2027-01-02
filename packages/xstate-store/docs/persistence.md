@@ -78,6 +78,8 @@ store.with(
 );
 ```
 
+To validate the restored context, apply `validateSchemas()` after `persist()`. If the restored context fails validation, `rehydrateStore(store)` rejects with a `StoreValidationError` and the store keeps its current context.
+
 Synchronous storage hydrates when the store is created. Asynchronous storage, or `skipHydration: true`, needs `await rehydrateStore(store)`. `isHydrated(store)` reports whether hydration has run, for example to show a placeholder until it has. It is also `true` when storage was empty, a wrapped read failed, or migration threw, so it does not prove that saved data was restored:
 
 ```ts

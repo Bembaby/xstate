@@ -8,7 +8,7 @@ import {
   StoreSnapshot
 } from './types.ts';
 import {
-  assertNoInternalEventTypeCollisions,
+  withPrivateEventTypes,
   createTransitionResult,
   PERSIST_INTERNALS,
   PERSIST_REVISION,
@@ -839,21 +839,19 @@ function persistFromLogic<
   logic: StoreLogic<StoreSnapshot<TContext>, TEvent, TEmitted>,
   options: PersistOptions<TContext, TEvent>
 ): StoreLogic<StoreSnapshot<TContext>, TEvent, TEmitted> {
-  assertNoInternalEventTypeCollisions(
-    logic.eventTypes,
+  const persisted = isEventStrategy(options)
+    ? persistEventFromLogic(
+        logic,
+        options as PersistEventOptions<TContext, TEvent>
+      )
+    : persistSnapshotFromLogic(
+        logic,
+        options as PersistSnapshotOptions<TContext, TEvent>
+      );
+  return withPrivateEventTypes(
+    persisted,
     [PERSIST_REHYDRATE_EVENT_TYPE],
     'persist'
-  );
-
-  if (isEventStrategy(options)) {
-    return persistEventFromLogic(
-      logic,
-      options as PersistEventOptions<TContext, TEvent>
-    );
-  }
-  return persistSnapshotFromLogic(
-    logic,
-    options as PersistSnapshotOptions<TContext, TEvent>
   );
 }
 

@@ -1,4 +1,5 @@
 import isDevelopment from '#is-development';
+import { getKnownEventTypes } from './store.ts';
 import { StandardSchemaV1 } from './schema.ts';
 import {
   EventObject,
@@ -221,9 +222,8 @@ export function validateSchemas<
     const validateEmittedEnabled = options.emitted ?? true;
     const unknownEvents = options.unknownEvents ?? 'throw';
     const unknownEmitted = options.unknownEmitted ?? 'throw';
-    const eventTypesSet = logic.eventTypes
-      ? new Set(logic.eventTypes)
-      : undefined;
+    const eventTypes = getKnownEventTypes(logic);
+    const eventTypesSet = eventTypes ? new Set(eventTypes) : undefined;
 
     return {
       ...logic,
