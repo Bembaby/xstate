@@ -2763,3 +2763,19 @@ describe('parallel onDone output aggregation', () => {
     });
   });
 });
+
+it('enters the initial state of every region in a wide parallel machine', () => {
+  const states = Object.fromEntries(
+    Array.from({ length: 2000 }, (_, i) => [
+      `region${i}`,
+      { initial: 'idle', states: { idle: {} } }
+    ])
+  );
+  const actor = createActor(
+    createMachine({ type: 'parallel', states })
+  ).start();
+  expect(Object.values(actor.getSnapshot().value)).toEqual(
+    Array(2000).fill('idle')
+  );
+  actor.stop();
+});

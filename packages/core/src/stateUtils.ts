@@ -1081,19 +1081,6 @@ export function isDescendant(
   );
 }
 
-function hasDescendantState(
-  stateNodes: Set<AnyStateNode>,
-  parentStateNode: AnyStateNode
-): boolean {
-  for (const stateNode of stateNodes) {
-    if (isDescendant(stateNode, parentStateNode)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 export function selectNonConflictingTransitions(
   transitions: AnyTransitionDefinition[],
   snapshot: AnyMachineSnapshot,
@@ -1539,18 +1526,39 @@ function computeEntrySet(
   >();
   const retainedTargets = new Set<AnyStateNode>();
   let domain: AnyStateNode | undefined;
+  // Only parallel states need to check for descendants. Build the index
+  // on the first check, then keep it current as we enter more states.
+  let ancestorsToEnter: Set<AnyStateNode> | undefined;
+  const indexAncestors = (node: AnyStateNode, index: Set<AnyStateNode>) => {
+    let ancestor = node.parent;
+    while (ancestor && !index.has(ancestor)) {
+      index.add(ancestor);
+      ancestor = ancestor.parent;
+    }
+  };
+  const addStateToEnter = (node: AnyStateNode) => {
+    statesToEnter.add(node);
+    if (ancestorsToEnter) indexAncestors(node, ancestorsToEnter);
+  };
+  const hasEnteredDescendant = (region: AnyStateNode) => {
+    if (!ancestorsToEnter) {
+      ancestorsToEnter = new Set();
+      for (const node of statesToEnter) indexAncestors(node, ancestorsToEnter);
+    }
+    return ancestorsToEnter.has(region);
+  };
   const addAncestorStatesToEnter = (
     ancestors: AnyStateNode[],
     reentrancyDomain: AnyStateNode | undefined
   ) => {
     for (const anc of ancestors) {
       if (!reentrancyDomain || isDescendant(anc, reentrancyDomain)) {
-        statesToEnter.add(anc);
+        addStateToEnter(anc);
       }
       if (anc.type === 'parallel') {
         for (const child of getChildren(anc)) {
-          if (!hasDescendantState(statesToEnter, child)) {
-            statesToEnter.add(child);
+          if (!hasEnteredDescendant(child)) {
+            addStateToEnter(child);
             addDescendantStatesToEnter(child);
           }
         }
@@ -1567,7 +1575,7 @@ function computeEntrySet(
       if (s === domain) {
         retainedTargets.add(s);
       } else if (!isHistoryNode(s)) {
-        statesToEnter.add(s);
+        addStateToEnter(s);
       }
     }
     if (defaultEntryNode) {
@@ -1631,8 +1639,8 @@ function computeEntrySet(
 
     if (stateNode.type === 'parallel') {
       for (const child of getChildren(stateNode)) {
-        if (!hasDescendantState(statesToEnter, child)) {
-          statesToEnter.add(child);
+        if (!hasEnteredDescendant(child)) {
+          addStateToEnter(child);
           statesForDefaultEntry.add(child);
           addDescendantStatesToEnter(child);
         }
@@ -1674,7 +1682,7 @@ function computeEntrySet(
           reenter)
       ) {
         enteredTargets.add(targetNode);
-        statesToEnter.add(targetNode);
+        addStateToEnter(targetNode);
         statesForDefaultEntry.add(targetNode);
       }
       addDescendantStatesToEnter(targetNode);
@@ -1698,7 +1706,7 @@ function computeEntrySet(
       // A reentering transition whose domain is its own source exits and
       // reenters the source, so the source must be entered explicitly —
       // it has no ancestor inside the domain to add it.
-      statesToEnter.add(transition.source);
+      addStateToEnter(transition.source);
     }
   }
 
