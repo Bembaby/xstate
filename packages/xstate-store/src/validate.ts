@@ -1,6 +1,6 @@
 import isDevelopment from '#is-development';
+import { getKnownEventTypes } from './store.ts';
 import { StandardSchemaV1 } from './schema.ts';
-import { PERSIST_REHYDRATE_EVENT_TYPE } from './store.ts';
 import {
   EventObject,
   EventPayloadMap,
@@ -125,11 +125,7 @@ function validateEvent(
     : undefined;
 
   if (!schema) {
-    if (
-      eventTypesSet?.has(event.type) ||
-      event.type === PERSIST_REHYDRATE_EVENT_TYPE ||
-      unknownEvents !== 'throw'
-    ) {
+    if (eventTypesSet?.has(event.type) || unknownEvents !== 'throw') {
       return;
     }
 
@@ -226,9 +222,8 @@ export function validateSchemas<
     const validateEmittedEnabled = options.emitted ?? true;
     const unknownEvents = options.unknownEvents ?? 'throw';
     const unknownEmitted = options.unknownEmitted ?? 'throw';
-    const eventTypesSet = logic.eventTypes
-      ? new Set(logic.eventTypes)
-      : undefined;
+    const eventTypes = getKnownEventTypes(logic);
+    const eventTypesSet = eventTypes ? new Set(eventTypes) : undefined;
 
     return {
       ...logic,

@@ -326,7 +326,7 @@ describe('with persist', () => {
               delete stored[key];
             }
           }
-        } as any)
+        })
       )
       .with(validateSchemas());
   }
@@ -337,6 +337,8 @@ describe('with persist', () => {
       const stored: Record<string, string> = {};
 
       const store = createPersistedStore(stored, strategy);
+      expect(store.trigger).not.toHaveProperty(['__persist.rehydrate']);
+      expect(store.can).not.toHaveProperty(['__persist.rehydrate']);
       await rehydrateStore(store);
       store.trigger.inc();
       store.trigger.inc();
@@ -350,6 +352,23 @@ describe('with persist', () => {
     }
   );
 
+  it('retains the private event through another extension', async () => {
+    const store = createStore({
+      schemas: { events: { inc: z.object({}) } },
+      context: { count: 0 },
+      on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+    })
+      .with(persist({ name: 'extended', skipHydration: true }))
+      .with(reset())
+      .with(validateSchemas());
+
+    await rehydrateStore(store);
+    store.trigger.inc();
+    store.trigger.reset();
+    expect(store.getSnapshot().context.count).toBe(0);
+    expect(Object.keys(store.trigger)).toEqual(['inc', 'reset']);
+  });
+
   it('still validates the rehydrated context', async () => {
     const store = createPersistedStore(
       { counter: JSON.stringify({ context: { count: 'nope' }, version: 0 }) },
@@ -360,6 +379,21 @@ describe('with persist', () => {
       reason: 'invalidContext'
     });
     expect(store.getSnapshot().context).toEqual({ count: 0 });
+  });
+
+  it('rejects rehydration as an unknown event without persist', () => {
+    const store = createStore({
+      schemas: { events: { inc: z.object({}) } },
+      context: { count: 0 },
+      on: { inc: (ctx) => ({ count: ctx.count + 1 }) }
+    }).with(validateSchemas());
+
+    expect(
+      getThrown(() => {
+        // @ts-expect-error The store does not declare this event.
+        store.send({ type: '__persist.rehydrate' });
+      })
+    ).toMatchObject({ reason: 'unknownEvent' });
   });
 
   it('checks a declared event that shares the rehydration event name', () => {
@@ -374,10 +408,14 @@ describe('with persist', () => {
     }).with(validateSchemas());
 
     expect(
-      getThrown(() =>
-        store.send({ type: '__persist.rehydrate', count: 'nope' } as any)
-      )
+      getThrown(() => {
+        // @ts-expect-error The declared payload requires a number.
+        store.send({ type: '__persist.rehydrate', count: 'nope' });
+      })
     ).toMatchObject({ reason: 'invalidEvent' });
+    expect(store.getSnapshot().context.count).toBe(0);
+    store.trigger['__persist.rehydrate']({ count: 3 });
+    expect(store.getSnapshot().context.count).toBe(3);
   });
 });
 

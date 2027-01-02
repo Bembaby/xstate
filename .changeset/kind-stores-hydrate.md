@@ -16,6 +16,7 @@ const store = createStore({
   .with(persist({ name: 'counter', storage: AsyncStorage }))
   .with(validateSchemas());
 
-await rehydrateStore(store);
 // Before: StoreValidationError: Unknown event "__persist.rehydrate"
+// After: The store validates the restored context and saves later changes.
+await rehydrateStore(store);
 ```
