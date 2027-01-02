@@ -286,11 +286,31 @@ export interface Replacement {
   end?: number;
 }
 
-/** Whether `fn` writes to the context object itself, e.g. `context.a = 1`. */
-function writesContext(fn: Node, isContext: (node: Node) => boolean): boolean {
+/**
+ * Whether `fn` writes to its argument or to the context object itself, e.g.
+ * `context.a = 1`, also through a variable that holds the context.
+ */
+function writesContext(
+  fn: Node,
+  args: Node,
+  isArgsContext: (node: Node) => boolean
+): boolean {
+  const aliases = new Set<unknown>();
+  const isContext = (node: Node) =>
+    isArgsContext(node) ||
+    (Node.isIdentifier(node) && aliases.has(node.getSymbol()));
+  for (const variable of fn.getDescendantsOfKind(
+    SyntaxKind.VariableDeclaration
+  )) {
+    const value = variable.getInitializer();
+    if (value && isContext(unwrap(value))) aliases.add(variable.getSymbol());
+  }
   const isOwnKey = (node: Node) => {
     const target = unwrap(node);
     return (
+      (Node.isIdentifier(args) &&
+        Node.isIdentifier(target) &&
+        target.getSymbol() === args.getSymbol()) ||
       isContext(target) ||
       ((Node.isPropertyAccessExpression(target) ||
         Node.isElementAccessExpression(target)) &&
@@ -335,6 +355,9 @@ function writesContext(fn: Node, isContext: (node: Node) => boolean): boolean {
  */
 export function contextCopyEdits(fn: Node): Replacement[] {
   if (!Node.isArrowFunction(fn) && !Node.isFunctionExpression(fn)) return [];
+  // A function that calls itself may read the copied keys from the result.
+  const self = Node.isFunctionExpression(fn) && fn.getNameNode();
+  if (self && self.findReferencesAsNodes().length) return [];
   const name = fn.getParameters()[0]?.getNameNode();
   let isContext: (node: Node) => boolean;
   if (Node.isIdentifier(name)) {
@@ -427,7 +450,7 @@ export function contextCopyEdits(fn: Node): Replacement[] {
   } else {
     visit(body);
   }
-  if (!edits.length || writesContext(fn, isContext)) return [];
+  if (!edits.length || writesContext(fn, name, isContext)) return [];
   const returnType = fn.getReturnTypeNode();
   if (returnType) partial(returnType);
   return edits;

@@ -1421,7 +1421,16 @@ export function lowerAssignDefinition(def: ImplDef): string | undefined {
     return `() => ${arg.getText()}`;
   }
   if (isFunctionLike(arg)) {
-    return spliceText(def.assignArg!, contextCopyEdits(arg));
+    // A patch may not satisfy the type around the function.
+    const isChecked = arg
+      .getAncestors()
+      .some(
+        (a) =>
+          Node.isSatisfiesExpression(a) && a.getPos() >= def.assignArg!.getPos()
+      );
+    return isChecked
+      ? def.assignArg!.getText()
+      : spliceText(def.assignArg!, contextCopyEdits(arg));
   }
   if (Node.isIdentifier(arg) && resolveIdentifier(arg) === 'fn') {
     return arg.getText();

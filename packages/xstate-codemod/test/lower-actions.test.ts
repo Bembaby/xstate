@@ -157,6 +157,32 @@ describe('lower-actions', () => {
       }
     });
 
+    it('keeps copies in functions that change or reuse the context', () => {
+      for (const code of [
+        '({ context }) => { const c = context; c.a++; return { ...context, b: 1 }; }',
+        '({ context }) => { const c = context, d = c; d.a = 1; return context; }',
+        '(x) => { x = { ...x, context: { a: 5 } }; return x.context; }',
+        'function next({ context, event }) { return event.by ? { ...context, a: next({ context, event: {} }).b } : context; }'
+      ]) {
+        expect(assigner(code)).toContain(`(${code})(args)`);
+      }
+      const typed =
+        '(({ context }: { context: Ctx }) => ({ ...context, a: 1 })) satisfies (x: { context: Ctx }) => Ctx';
+      expect(
+        lower(
+          machine(
+            'E: { actions: inc }',
+            'context: { a: 0, b: 0 }, ',
+            'createMachine, assign'
+          ).replace(
+            'const m',
+            `const inc = assign(${typed});
+const m`
+          )
+        ).output
+      ).toContain(typed);
+    });
+
     it("matches v5: parallel regions and exit actions keep each other's updates", () => {
       const source = (lib: string) => `import { assign, setup } from '${lib}';
 const incB = assign(({ context }) => ({ ...context, b: context.b + 1 }));
