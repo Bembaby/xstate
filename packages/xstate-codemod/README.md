@@ -14,6 +14,8 @@ The `string-targets` transform also wraps inline `xstate/fsm` targets in `on` an
 
 The `lower-actions` transform inlines supported named `assign` actions as context patches at their call sites. It reports assignments that require manual migration, including assignments with params, shared const definitions, or variables that would resolve to a different binding after inlining. For example, `assign({ items: [] })` reuses one array, so a manual migration should reuse that array at each call site. The transform leaves reported sites unchanged and exits with code 2.
 
+An `assign` function that copies the context, such as `({ context }) => ({ ...context, count: 1 })`, is migrated to a patch with only the changed keys. Check assign functions that return a full copy made in another way, such as through a variable: in v6 the copied keys can undo updates from parallel regions and exit actions.
+
 ## Baseline and verify
 
 <!-- baseline and verify commands, options, exit codes, and comparison scope from src/cli.ts, src/verify/cli.ts, src/verify/run.ts, and src/verify/diff.ts -->

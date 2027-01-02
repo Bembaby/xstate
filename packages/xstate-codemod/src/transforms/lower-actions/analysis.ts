@@ -2,6 +2,7 @@ import {
   CallExpression,
   Node,
   ObjectLiteralExpression,
+  ParenthesizedExpression,
   SourceFile,
   SyntaxKind,
   ts
@@ -276,6 +277,155 @@ export function valueSymbol(id: Node) {
         .getTypeChecker()
         .compilerObject.getShorthandAssignmentValueSymbol(parent.compilerNode)
     : id.getSymbol()?.compilerSymbol;
+}
+
+export interface Replacement {
+  node: Node;
+  text: string;
+  /** Where the replaced range ends, when that is after `node`. */
+  end?: number;
+}
+
+/** Whether `fn` writes to the context object itself, e.g. `context.a = 1`. */
+function writesContext(fn: Node, isContext: (node: Node) => boolean): boolean {
+  const isOwnKey = (node: Node) => {
+    const target = unwrap(node);
+    return (
+      isContext(target) ||
+      ((Node.isPropertyAccessExpression(target) ||
+        Node.isElementAccessExpression(target)) &&
+        isContext(unwrap(target.getExpression())))
+    );
+  };
+  return fn.getDescendants().some((node) => {
+    if (Node.isBinaryExpression(node)) {
+      const operator = node.getOperatorToken().getKind();
+      return (
+        operator >= SyntaxKind.FirstAssignment &&
+        operator <= SyntaxKind.LastAssignment &&
+        isOwnKey(node.getLeft())
+      );
+    }
+    if (
+      Node.isPrefixUnaryExpression(node) ||
+      Node.isPostfixUnaryExpression(node)
+    ) {
+      const operator = node.getOperatorToken();
+      return (
+        (operator === SyntaxKind.PlusPlusToken ||
+          operator === SyntaxKind.MinusMinusToken) &&
+        isOwnKey(node.getOperand())
+      );
+    }
+    if (Node.isDeleteExpression(node)) return isOwnKey(node.getExpression());
+    return (
+      Node.isCallExpression(node) &&
+      node.getExpression().getText() === 'Object.assign' &&
+      node.getArguments().slice(0, 1).some(isOwnKey)
+    );
+  });
+}
+
+/**
+ * Edits that make an assigner return only what it changes: `{ ...context, a }`
+ * becomes `{ a }` and a returned `context` becomes `{}`. Both versions merge
+ * the result into the context, but v6 runs the transitions of parallel regions
+ * and the exit actions against the same context. The copied keys would undo
+ * their updates.
+ */
+export function contextCopyEdits(fn: Node): Replacement[] {
+  if (!Node.isArrowFunction(fn) && !Node.isFunctionExpression(fn)) return [];
+  const name = fn.getParameters()[0]?.getNameNode();
+  let isContext: (node: Node) => boolean;
+  if (Node.isIdentifier(name)) {
+    const args = name.getSymbol();
+    isContext = (node) => {
+      if (!Node.isPropertyAccessExpression(node)) return false;
+      const object = node.getExpression();
+      return (
+        node.getName() === 'context' &&
+        Node.isIdentifier(object) &&
+        object.getSymbol() === args
+      );
+    };
+  } else if (Node.isObjectBindingPattern(name)) {
+    const binding = name
+      .getElements()
+      .find(
+        (element) =>
+          !element.getDotDotDotToken() &&
+          !element.getInitializer() &&
+          (element.getPropertyNameNode() ?? element.getNameNode()).getText() ===
+            'context'
+      )
+      ?.getNameNode();
+    if (!Node.isIdentifier(binding)) return [];
+    const context = binding.getSymbol();
+    isContext = (node) =>
+      Node.isIdentifier(node) && node.getSymbol() === context;
+  } else {
+    return [];
+  }
+
+  const edits: Replacement[] = [];
+  const partial = (type: Node) =>
+    edits.push({ node: type, text: `Partial<${type.getText()}>` });
+  const visit = (result: Node) => {
+    const value = unwrap(result);
+    const editCount = edits.length;
+    if (Node.isConditionalExpression(value)) {
+      visit(value.getWhenTrue());
+      visit(value.getWhenFalse());
+    } else if (isContext(value)) {
+      // An arrow function body that starts with `{` is a block.
+      edits.push({
+        node: value,
+        text: value.getParent() === fn ? '({})' : '{}'
+      });
+    } else if (Node.isObjectLiteralExpression(value)) {
+      // Only leading copies: a later one can restore a key set before it.
+      for (const property of value.getProperties()) {
+        if (
+          !Node.isSpreadAssignment(property) ||
+          !isContext(unwrap(property.getExpression()))
+        )
+          break;
+        const text = property.getSourceFile().getFullText();
+        const end = property.getEnd();
+        const separator = /^\s*,[^\S\r\n]*(?:\r?\n\s*)?/.exec(text.slice(end));
+        edits.push({
+          node: property,
+          text: '',
+          end: end + (separator?.[0].length ?? 0)
+        });
+      }
+    }
+    if (edits.length === editCount) return;
+    for (let node = result; node !== value;) {
+      if (Node.isSatisfiesExpression(node)) partial(node.getTypeNodeOrThrow());
+      node = (node as ParenthesizedExpression).getExpression();
+    }
+  };
+  const body = fn.getBody();
+  if (Node.isBlock(body)) {
+    for (const statement of body.getDescendantsOfKind(
+      SyntaxKind.ReturnStatement
+    )) {
+      const result = statement.getExpression();
+      const owner = statement.getFirstAncestor(
+        (a) => Node.isFunctionExpression(a) || Node.isFunctionLikeDeclaration(a)
+      );
+      if (result && owner === fn) {
+        visit(result);
+      }
+    }
+  } else {
+    visit(body);
+  }
+  if (!edits.length || writesContext(fn, isContext)) return [];
+  const returnType = fn.getReturnTypeNode();
+  if (returnType) partial(returnType);
+  return edits;
 }
 
 /** Value references that resolve outside `node`, including global names. */

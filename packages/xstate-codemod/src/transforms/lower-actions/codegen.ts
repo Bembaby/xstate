@@ -2,7 +2,9 @@ import { Node, ObjectLiteralExpression, SyntaxKind, ts } from 'ts-morph';
 import {
   type ImplDef,
   type Implementations,
+  type Replacement,
   access,
+  contextCopyEdits,
   getKeyText,
   isFunctionLike,
   nonModuleReferences,
@@ -50,10 +52,7 @@ function indentOf(node: Node): string {
 }
 
 /** `node`'s text with non-overlapping descendant ranges replaced. */
-function spliceText(
-  node: Node,
-  replacements: Array<{ node: Node; text: string }>
-): string {
+function spliceText(node: Node, replacements: Replacement[]): string {
   const start = node.getStart();
   let text = node.getText();
   const inside = replacements
@@ -75,7 +74,7 @@ function spliceText(
     text =
       text.slice(0, r.node.getStart() - start) +
       r.text +
-      text.slice(r.node.getEnd() - start);
+      text.slice((r.end ?? r.node.getEnd()) - start);
   }
   return text;
 }
@@ -254,7 +253,7 @@ class FunctionBuilder {
   threaded = false;
   inline: boolean;
   /** Identifier renames applied to source text this builder copies. */
-  private renames: Array<{ node: Node; text: string }> = [];
+  private renames: Replacement[] = [];
   /** Call sites of named actions being expanded around the current action. */
   private inlineSites: Node[] = [];
 
@@ -1022,18 +1021,24 @@ class FunctionBuilder {
       return br.pushPatch({ props: props.join(', ') });
     }
     if (isFunctionLike(value)) {
-      const inline = this.inlined(value);
-      const body = inline && unwrap(inline.body);
-      if (body && Node.isObjectLiteralExpression(body)) {
-        return br.pushPatch({
-          props: body
+      const savedRenames = this.renames;
+      this.renames = [...savedRenames, ...contextCopyEdits(value)];
+      try {
+        const inline = this.inlined(value);
+        const body = inline && unwrap(inline.body);
+        if (body && Node.isObjectLiteralExpression(body)) {
+          const props = body
             .getProperties()
             .map((p) => this.t(p))
-            .join(', ')
-        });
+            .filter(Boolean)
+            .join(', ');
+          return br.pushPatch(props ? { props } : { expr: '{}' });
+        }
+        if (inline) return br.pushPatch({ expr: this.paren(inline.body) });
+        return br.pushPatch({ expr: `(${this.t(value)})(${argsText})` });
+      } finally {
+        this.renames = savedRenames;
       }
-      if (inline) return br.pushPatch({ expr: this.paren(inline.body) });
-      return br.pushPatch({ expr: `(${this.t(value)})(${argsText})` });
     }
     if (Node.isIdentifier(value) && resolveIdentifier(value) === 'fn') {
       return br.pushPatch({ expr: `${value.getText()}(${argsText})` });
@@ -1359,7 +1364,9 @@ export function lowerAssignDefinition(def: ImplDef): string | undefined {
   if (Node.isIdentifier(arg) && isPlainObjectConst(arg)) {
     return `() => ${arg.getText()}`;
   }
-  if (isFunctionLike(arg)) return def.assignArg!.getText();
+  if (isFunctionLike(arg)) {
+    return spliceText(def.assignArg!, contextCopyEdits(arg));
+  }
   if (Node.isIdentifier(arg) && resolveIdentifier(arg) === 'fn') {
     return arg.getText();
   }

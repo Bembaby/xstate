@@ -45,6 +45,27 @@ describe('named assign migration', () => {
           'assign(reset)'
         ),
       count: 5
+    },
+    {
+      code: input
+        .replace('{} as { count: number }', '{} as Counter')
+        .replace(
+          'export const',
+          'interface Counter { count: number; label: string }\nexport const'
+        )
+        .replace('context: { count: 0 }', "context: { count: 0, label: 'a' }")
+        .replace(
+          'add: assign(({ context, event }) => ({ count: context.count + event.by }))',
+          ''
+        )
+        .replace(
+          "actions: 'add'",
+          `actions: assign(({ context, event }): Counter => {
+            if (!event.by) return context;
+            return { ...context, count: context.count + event.by };
+          })`
+        ),
+      count: 3
     }
   ])('generates strict TypeScript for the real v6 API', ({ code, count }) => {
     const project = new Project({
@@ -83,7 +104,7 @@ describe('named assign migration', () => {
     const actor = createActor(machine).start();
     const event = { type: 'add', by: 3 };
     actor.send(event);
-    expect(actor.getSnapshot().context).toEqual({ count });
+    expect(actor.getSnapshot().context).toMatchObject({ count });
     actor.stop();
     expect(applyToSourceFile(source, transforms).changed).toBe(false);
   });

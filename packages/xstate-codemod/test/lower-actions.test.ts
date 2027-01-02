@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createActor, createMachine, matchesState } from 'xstate';
+import { createActor, createMachine, matchesState, setup } from 'xstate';
 import {
+  assign as assign5,
   createActor as createActor5,
   enqueueActions as enqueueActions5,
   setup as setup5
@@ -42,6 +43,138 @@ describe('lower-actions', () => {
       const unhandled = build(() => undefined);
       unhandled.send({ type: 'E' });
       expect(unhandled.getSnapshot().value).toBe('b');
+    });
+  });
+
+  describe('assigners that copy the whole context', () => {
+    const assigner = (code: string) =>
+      lower(
+        machine(
+          `E: { actions: assign(${code}) }`,
+          'context: { a: 0, b: 0 }, ',
+          'createMachine, assign'
+        )
+      ).output;
+
+    it('returns only the changed keys', () => {
+      const output = assigner('({ context }) => ({ ...context, a: 1 })');
+      expect(output).toContain('return { context: { a: 1 } };');
+      expect(
+        assigner(
+          '({ context, event }) => event.ok ? { ...context, a: 1 } : context'
+        )
+      ).toContain('return { context: (args.event.ok ? { a: 1 } : {}) };');
+      expect(assigner('({ context }) => context')).toContain(
+        'return { context: ({}) };'
+      );
+      expect(assigner('({ context }) => ({ ...context })')).toContain(
+        'return { context: {} };'
+      );
+    });
+
+    it('edits every return of a function body and its types', () => {
+      const output = assigner(`({ context: c, event }): Ctx => {
+          const pick = () => { return c; };
+          if (!event.ok) return c;
+          if (event.reset) return { ...c, a: 0 } satisfies Ctx;
+          return {
+            ...c,
+            // keep this comment
+            a: pick().a + 1
+          };
+        }`);
+      expect(normalize(output)).toContain(
+        normalize(`(({ context: c, event }): Partial<Ctx> => {
+          const pick = () => { return c; };
+          if (!event.ok) return {};
+          if (event.reset) return { a: 0 } satisfies Partial<Ctx>;
+          return {
+            // keep this comment
+            a: pick().a + 1
+          };
+        })(args)`)
+      );
+      expect(
+        assigner('(x) => ({ ...x.context, a: x.context.a + 1 })')
+      ).toContain('((x) => ({ a: x.context.a + 1 }))(args)');
+    });
+
+    it('keeps copies that matter', () => {
+      for (const code of [
+        '({ a: 1, ...context })',
+        '({ ...event.context, a: 1 })',
+        '{ context.a++; return { ...context, b: 1 }; }',
+        '{ Object.assign(context, { a: 1 }); return context; }'
+      ]) {
+        const output = assigner(`({ context, event }) => ${code}`);
+        expect(output.replace(/args\.event/g, 'event')).toContain(
+          code.replace(/^\(\{|\}\)$/g, '').trim()
+        );
+      }
+    });
+
+    it("matches v5: parallel regions and exit actions keep each other's updates", () => {
+      const source = (lib: string) => `import { assign, setup } from '${lib}';
+const incB = assign(({ context }) => ({ ...context, b: context.b + 1 }));
+const m = setup({
+  actions: { incA: assign(({ context }) => ({ ...context, a: context.a + 1 })) }
+}).createMachine({
+  type: 'parallel',
+  context: { a: 0, b: 0, c: 0, d: 0, left: false },
+  states: {
+    r1: { on: { E: { actions: 'incA' } } },
+    r2: { on: { E: { actions: incB } } },
+    r3: {
+      on: {
+        E: {
+          actions: assign(({ context, event }) => {
+            if (!event.ok) return context;
+            return { ...context, c: context.c + 1 };
+          })
+        }
+      }
+    },
+    r4: {
+      initial: 'on',
+      states: {
+        on: {
+          exit: assign({ left: true }),
+          on: {
+            E: {
+              target: 'off',
+              actions: assign(({ context }) => ({ ...context, d: 1 }))
+            }
+          }
+        },
+        off: {}
+      }
+    }
+  }
+});`;
+      const { output } = lower(source('xstate'));
+      const load = (code: string, lib: object) =>
+        new Function(
+          ...Object.keys(lib),
+          `${code.replace(/^import .*$/gm, '')}\nreturn m;`
+        )(...Object.values(lib));
+      const run = (actor: {
+        send: (event: any) => void;
+        getSnapshot: () => any;
+      }) =>
+        [{ ok: true }, { ok: false }].map((event) => {
+          actor.send({ type: 'E', ...event });
+          return actor.getSnapshot().context;
+        });
+      const v5 = run(
+        createActor5(
+          load(source('xstate5'), { assign: assign5, setup: setup5 })
+        ).start()
+      );
+      expect(v5).toEqual([
+        { a: 1, b: 1, c: 1, d: 1, left: true },
+        { a: 2, b: 2, c: 1, d: 1, left: true }
+      ]);
+      expect(run(createActor(load(output, { setup })).start())).toEqual(v5);
     });
   });
 
