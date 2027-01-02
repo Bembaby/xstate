@@ -123,7 +123,7 @@ function getDistinctEventTypes(eventTypes: readonly string[]): string[] {
   return [...new Set(eventTypes)];
 }
 
-export function assertNoInternalEventTypeCollisions(
+function assertNoInternalEventTypeCollisions(
   existingEventTypes: readonly string[] | undefined,
   internalEventTypes: readonly string[],
   extensionName: string
